@@ -2,22 +2,22 @@
 
 # Update the user account
 # Arguments:
-#   Account Username
+#   $1 = Account Username
 function updateUserAccount() {
-    local username=${1}
+    local username="${1}"
     sudo passwd -d "${username}"
     sudo usermod -aG sudo "${username}"
 }
 
 # Add the new user account
 # Arguments:
-#   Account Username
-#   Flag to determine if user account is added silently. (With / Without GECOS prompt)
+#   $1 = Account Username
+#   $2 = Silent mode flag ("true"|"false"), optional (default: false)
 function addUserAccount() {
-    local username=${1}
-    local silent_mode=${2}
+    local username="${1}"
+    local silent_mode="${2:-false}"   # défaut si non fourni
 
-    if [[ ${silent_mode} == "true" ]]; then
+    if [[ "${silent_mode}" == "true" ]]; then
         sudo adduser --disabled-password --gecos '' "${username}"
     else
         sudo adduser --disabled-password "${username}"
@@ -29,39 +29,36 @@ function addUserAccount() {
 
 # Add the local machine public SSH Key for the new user account
 # Arguments:
-#   Account Username
-#   Public SSH Key (single line, starting with ssh-ed25519/ssh-rsa)
+#   $1 = Account Username
+#   $2 = Public SSH Key (one line starting with ssh-ed25519/ssh-rsa)
 function addSSHKey() {
-    local username=${1}
-    local sshKey=${2}
+    local username="${1}"
+    local sshKey="${2}"
 
-    # Prépare le dossier .ssh avec permissions strictes
+    # .ssh avec permissions strictes
     execAsUser "${username}" "mkdir -p ~/.ssh && chmod 700 ~/.ssh"
-
-    # Écrit la clé telle quelle, sans guillemets parasites, + newline
+    # Écrit la clé telle quelle (pas de guillemets)
     execAsUser "${username}" "printf '%s\n' '${sshKey}' >> ~/.ssh/authorized_keys"
-
-    # Permissions strictes sur le fichier
     execAsUser "${username}" "chmod 600 ~/.ssh/authorized_keys"
 }
 
 # Execute a command as a certain user
 # Arguments:
-#   Account Username
-#   Command to be executed
+#   $1 = Account Username
+#   $2 = Command to be executed
 function execAsUser() {
-    local username=${1}
-    local exec_command=${2}
+    local username="${1}"
+    local exec_command="${2}"
     sudo -u "${username}" -H bash -c "${exec_command}"
 }
 
 # Modify the sshd_config file
 # Arguments:
-#   $1 = PasswordAuthentication (yes|no)
-#   $2 = PermitRootLogin (no|prohibit-password|yes)
+#   $1 = PasswordAuthentication ("yes"|"no")
+#   $2 = PermitRootLogin ("no"|"prohibit-password"|"yes")
 function changeSSHConfig() {
-    local pw_auth=${1}
-    local permit_root=${2}
+    local pw_auth="${1}"
+    local permit_root="${2}"
 
     # ---- PasswordAuthentication yes|no ----
     if grep -qE '^\s*PasswordAuthentication' /etc/ssh/sshd_config; then
@@ -100,10 +97,11 @@ function setupUfw() {
 
 # Create the swap file based on amount of physical memory on machine (Maximum size of swap is 4GB)
 function createSwap() {
-   local swapmem=$(($(getPhysicalMemory) * 2))
+   local phy="$(getPhysicalMemory)"
+   local swapmem=$(( phy * 2 ))
 
    # Anything over 4GB in swap is probably unnecessary as a RAM fallback
-   if [ ${swapmem} -gt 4 ]; then
+   if [[ ${swapmem} -gt 4 ]]; then
         swapmem=4
    fi
 
@@ -121,11 +119,11 @@ function mountSwap() {
 
 # Modify the swapfile settings
 # Arguments:
-#   new vm.swappiness value
-#   new vm.vfs_cache_pressure value
+#   $1 = new vm.swappiness value
+#   $2 = new vm.vfs_cache_pressure value
 function tweakSwapSettings() {
-    local swappiness=${1}
-    local vfs_cache_pressure=${2}
+    local swappiness="${1}"
+    local vfs_cache_pressure="${2}"
 
     sudo sysctl vm.swappiness="${swappiness}"
     sudo sysctl vm.vfs_cache_pressure="${vfs_cache_pressure}"
@@ -133,11 +131,11 @@ function tweakSwapSettings() {
 
 # Save the modified swap settings
 # Arguments:
-#   new vm.swappiness value
-#   new vm.vfs_cache_pressure value
+#   $1 = new vm.swappiness value
+#   $2 = new vm.vfs_cache_pressure value
 function saveSwapSettings() {
-    local swappiness=${1}
-    local vfs_cache_pressure=${2}
+    local swappiness="${1}"
+    local vfs_cache_pressure="${2}"
 
     echo "vm.swappiness=${swappiness}" | sudo tee -a /etc/sysctl.conf
     echo "vm.vfs_cache_pressure=${vfs_cache_pressure}" | sudo tee -a /etc/sysctl.conf
@@ -145,9 +143,9 @@ function saveSwapSettings() {
 
 # Set the machine's timezone
 # Arguments:
-#   tz data timezone
+#   $1 = tz database timezone (e.g., Africa/Dakar)
 function setTimezone() {
-    local timezone=${1}
+    local timezone="${1}"
     echo "${timezone}" | sudo tee /etc/timezone >/dev/null
     sudo ln -fs "/usr/share/zoneinfo/${timezone}" /etc/localtime
     sudo dpkg-reconfigure -f noninteractive tzdata
@@ -155,9 +153,10 @@ function setTimezone() {
 
 # Configure Network Time Protocol
 function configureNTP() {
+    local ubuntu_version
     ubuntu_version="$(lsb_release -sr 2>/dev/null || echo '20.04')"
 
-    if command -v systemctl >/dev/null && [[ $(awk 'BEGIN{print ("'$ubuntu_version'" >= 20.04)?1:0}') -eq 1 ]]; then
+    if command -v systemctl >/dev/null && awk "BEGIN{exit !(${ubuntu_version}>=20.04)}"; then
         sudo systemctl restart systemd-timesyncd
     else
         sudo apt-get update -y
@@ -173,7 +172,7 @@ function configureNTP() {
 function getPhysicalMemory() {
     local phymem
     phymem="$(free -g | awk '/^Mem:/{print $2}')"
-    if [[ -z "${phymem}" || ${phymem} == '0' ]]; then
+    if [[ -z "${phymem}" || "${phymem}" == "0" ]]; then
         echo 1
     else
         echo "${phymem}"
@@ -182,7 +181,7 @@ function getPhysicalMemory() {
 
 # Disables the sudo password prompt for a user account by editing /etc/sudoers
 # Arguments:
-#   Account username
+#   $1 = Account username
 function disableSudoPassword() {
     local username="${1}"
     sudo cp /etc/sudoers /etc/sudoers.bak
