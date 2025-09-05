@@ -17,6 +17,11 @@ includeDependencies
 output_file="output.log"
 
 function main() {
+    # Initialiser les variables pour éviter "unbound variable"
+    local sshKey=""
+    local sshPasswordAuth=""
+    local permitRoot=""
+
     read -rp "Do you want to create a new non-root user? (Recommended) [Y/N] " createUser
 
     # Run setup functions
@@ -52,10 +57,10 @@ function main() {
     fi
 
     # 2) Choix: autoriser le login root ?
-    # Par défaut: N → PermitRootLogin no
-    read -rp "Do you want to allow SSH root login? [Y/N] (default N) " allowRoot || true
-    if [[ ${allowRoot:-N} == [yY] ]]; then
-        # Choix sûr par défaut: root en key-only
+    read -rp "Do you want to allow SSH root login? [Y/N] (default N) " allowRoot
+    allowRoot="${allowRoot:-N}"   # valeur par défaut = N
+
+    if [[ $allowRoot == [yY] ]]; then
         permitRoot="prohibit-password"
         echo "Root login will be allowed with KEY ONLY (PermitRootLogin prohibit-password)."
     else
@@ -72,11 +77,11 @@ function main() {
     disableSudoPassword "${username}"
 
     # Ajouter la clé publique si fournie (obligatoire si password=no)
-    if [[ -n "${sshKey:-}" ]]; then
+    if [[ -n "${sshKey}" ]]; then
         addSSHKey "${username}" "${sshKey}"
     fi
 
-    # Appliquer config SSH selon choix (root no|prohibit-password, pw yes|no, clés yes)
+    # Appliquer config SSH selon choix
     changeSSHConfig "${sshPasswordAuth}" "${permitRoot}"
 
     setupUfw
