@@ -1,9 +1,8 @@
 #!/bin/bash
-
-set -e
+set -Eeuo pipefail
 
 function getCurrentDir() {
-    local current_dir="${BASH_SOURCE%/*}"
+    local current_dir="${BASH_SOURCE[0]%/*}"
     if [[ ! -d "${current_dir}" ]]; then current_dir="$PWD"; fi
     echo "${current_dir}"
 }
@@ -30,20 +29,56 @@ function main() {
         read -rp "Enter the username of the new user account: " username
         addUserAccount "${username}"
     else
-	echo 'This is not a valid choice!'
-	exit 1
+        echo 'This is not a valid choice!'
+        exit 1
     fi
 
-    read -rp $'Paste in the public SSH key for the new user:\n' sshKey
+    # 1) Choix: autoriser le login SSH par mot de passe ?
+    read -rp "Do you want to allow SSH password login? [Y/N] " allowPassword
+    if [[ $allowPassword == [yY] ]]; then
+        sshPasswordAuth="yes"
+        echo "You can optionally paste a public SSH key for ${username} (leave empty to skip)."
+        read -rp $'Paste the public SSH key (or press Enter to skip):\n' sshKey || true
+    elif [[ $allowPassword == [nN] ]]; then
+        sshPasswordAuth="no"
+        read -rp $'Password login will be disabled.\nPaste the public SSH key for the new user (REQUIRED):\n' sshKey
+        if [[ -z "${sshKey// }" ]]; then
+            echo "Public key is required when password login is disabled. Aborting."
+            exit 1
+        fi
+    else
+        echo 'This is not a valid choice!'
+        exit 1
+    fi
+
+    # 2) Choix: autoriser le login root ?
+    # Par défaut: N → PermitRootLogin no
+    read -rp "Do you want to allow SSH root login? [Y/N] (default N) " allowRoot || true
+    if [[ ${allowRoot:-N} == [yY] ]]; then
+        # Choix sûr par défaut: root en key-only
+        permitRoot="prohibit-password"
+        echo "Root login will be allowed with KEY ONLY (PermitRootLogin prohibit-password)."
+    else
+        permitRoot="no"
+        echo "Root login will be disabled (PermitRootLogin no)."
+    fi
+
     echo 'Running setup script...'
     logTimestamp "${output_file}"
 
+    # Rediriger logs vers fichier, garder FD3 pour messages console
     exec 3>&1 >>"${output_file}" 2>&1
 
-
     disableSudoPassword "${username}"
-    addSSHKey "${username}" "${sshKey}"
-    changeSSHConfig
+
+    # Ajouter la clé publique si fournie (obligatoire si password=no)
+    if [[ -n "${sshKey:-}" ]]; then
+        addSSHKey "${username}" "${sshKey}"
+    fi
+
+    # Appliquer config SSH selon choix (root no|prohibit-password, pw yes|no, clés yes)
+    changeSSHConfig "${sshPasswordAuth}" "${permitRoot}"
+
     setupUfw
 
     if ! hasSwap; then
@@ -55,7 +90,12 @@ function main() {
     echo "Configuring System Time... " >&3
     configureNTP
 
-    sudo service ssh restart
+    # Redémarrage SSH compatible Ubuntu/Debian
+    if command -v systemctl >/dev/null 2>&1; then
+        sudo systemctl restart ssh || sudo systemctl restart sshd || true
+    else
+        sudo service ssh restart || sudo service sshd restart || true
+    fi
 
     cleanup
 
@@ -70,7 +110,8 @@ function setupSwap() {
 }
 
 function hasSwap() {
-    [[ "$(sudo swapon -s)" == *"/swapfile"* ]]
+    # Plus robuste que le test sur /swapfile uniquement
+    sudo swapon --noheadings | grep -q .
 }
 
 function cleanup() {
@@ -82,17 +123,17 @@ function cleanup() {
 function logTimestamp() {
     local filename=${1}
     {
-        echo "===================" 
+        echo "==================="
         echo "Log generated on $(date)"
         echo "==================="
     } >>"${filename}" 2>&1
 }
 
 function setupTimezone() {
-    echo -ne "Enter the timezone for the server (Default is 'Asia/Singapore'):\n" >&3
+    echo -ne "Enter the timezone for the server (Default is 'Africa/Dakar'):\n" >&3
     read -r timezone
     if [ -z "${timezone}" ]; then
-        timezone="Asia/Singapore"
+        timezone="Africa/Dakar"
     fi
     setTimezone "${timezone}"
     echo "Timezone is set to $(cat /etc/timezone)" >&3
